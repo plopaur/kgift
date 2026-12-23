@@ -3,8 +3,9 @@
 A small Qt/KDE program, with a native Android port: an isometric gift box that opens with a click.
 The lid flies off, confetti rains down and a picture pops out –
 by default `picture.jpg` from the program folder (if it is missing, a birthday cake is drawn instead).
+From 1 December to 6 January it snows and a decorated Christmas tree takes the cake's place.
 
-<p align="center"><img src="docs/screenshot.png" alt="KGift screenshot: the opened gift box with confetti and a birthday cake popping out" width="420"></p>
+<p align="center"><img src="docs/screenshot.png" alt="KGift screenshot: the opened gift box with confetti and a birthday cake popping out" width="420"> <img src="docs/screenshot-christmas.png" alt="KGift in the Christmas season: a decorated tree popping out of the box while it snows" width="420"></p>
 
 This project is a fork of [KGift on SourceForge](https://sourceforge.net/projects/kgift/) by [hiasl](https://sourceforge.net/u/hiasl/profile/).
 
@@ -49,7 +50,7 @@ cd android
 Gradle needs JDK 17–21; Android Studio's own JDK is newer, so point `JAVA_HOME`
 at a JDK 21 when building from the terminal.
 
-A birthday cake pops out by default; to show your own picture instead, put it at `android/app/src/main/assets/picture.jpg`.
+A birthday cake (or the Christmas tree, in season) pops out by default; to show your own picture instead, put it at `android/app/src/main/assets/picture.jpg`.
 
 ### Keeping both ports in sync
 

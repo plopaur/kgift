@@ -5,7 +5,7 @@
 
 Klick auf die Box öffnet sie: der Deckel fliegt weg, Konfetti regnet
 und ein Bild springt heraus (standardmäßig picture.jpg neben dem Skript,
-fehlt es, eine Geburtstagstorte).
+fehlt es, eine Geburtstagstorte – in der Weihnachtszeit ein Christbaum).
 Ein anderes Bild kann als Argument übergeben,
 per Drag & Drop ins Fenster gezogen oder über das Rechtsklick-Menü
 gewählt werden.
@@ -16,6 +16,7 @@ import os
 import random
 import signal
 import sys
+from datetime import date
 
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
@@ -57,6 +58,14 @@ CONFETTI_COLORS = [
     QColor("#40c4ff"), QColor("#e040fb"), QColor("#ff9100"),
     QColor("#ffffff"),
 ]
+TREE_COLOR = QColor("#2e9e5b")
+TRUNK_COLOR = QColor("#8d6e63")
+SNOW_COLOR = QColor("#f4f9ff")
+STAR_COLOR = QColor("#ffd740")
+CHRISTMAS_COLORS = [
+    QColor("#ff5252"), QColor("#ffd740"), QColor("#40c4ff"),
+    QColor("#e040fb"), QColor("#ffffff"),
+]
 
 # Zeitplan der Öffnungsanimation (Sekunden nach dem Klick)
 LID_LAUNCH = 0.18
@@ -87,6 +96,16 @@ def random_cake_colors():
     hue = random.randrange(360)
     return [QColor.fromHsv((hue + dh) % 360, random.randint(90, 200), random.randint(150, 240))
             for dh in (0, random.randint(60, 300))]
+
+
+def is_christmas(day):
+    """Christmas season: all of December up to and including Epiphany (6 January)."""
+    return day.month == 12 or (day.month == 1 and day.day <= 6)
+
+
+def random_bauble_colors():
+    """One random colour for each of the nine baubles on the tree."""
+    return [random.choice(CHRISTMAS_COLORS) for _ in range(9)]
 
 
 def iso_ellipse(x, y, r, z):
@@ -149,6 +168,12 @@ class GiftWidget(QWidget):
         self.burst_done = False
         self.confetti = []
         self.cake_colors = random_cake_colors()
+        self.christmas = is_christmas(date.today())
+        self.bauble_colors = random_bauble_colors()
+        # Snowflakes: x, y (fractions of the window), fall speed, size, sway phase
+        self.snow = [(random.uniform(0, 1), random.uniform(0, 1), random.uniform(0.04, 0.1),
+                      random.uniform(0.002, 0.006), random.uniform(0, math.tau))
+                     for _ in range(70)]
         self.sparkles = [(random.uniform(-1.6, 1.6), random.uniform(-1.4, 1.4),
                           random.uniform(0, math.tau)) for _ in range(9)]
 
@@ -173,6 +198,7 @@ class GiftWidget(QWidget):
         self.t_open = 0.0
         self.burst_done = False
         self.cake_colors = random_cake_colors()
+        self.bauble_colors = random_bauble_colors()
 
     def close_box(self):
         self.opened = False
@@ -269,6 +295,8 @@ class GiftWidget(QWidget):
         bg.setColorAt(0, QColor("#3a2d6b"))
         bg.setColorAt(1, QColor("#120c26"))
         p.fillRect(self.rect(), bg)
+        if self.christmas:
+            self.draw_snow(p)
 
         p.save()
         self.scene_transform(p)
@@ -282,6 +310,17 @@ class GiftWidget(QWidget):
 
         self.draw_hint(p)
         p.end()
+
+    def draw_snow(self, p):
+        """Snow drifting down behind the box, in window coordinates."""
+        w, h = self.width(), self.height()
+        p.setPen(Qt.NoPen)
+        for x, y, speed, size, phase in self.snow:
+            c = QPointF((x + math.sin(self.t * 0.8 + phase) * 0.015) * w,
+                        ((y + self.t * speed) % 1.0 * 1.04 - 0.02) * h)
+            r = size * max(w, h)
+            p.setBrush(QColor(255, 255, 255, int(60 + 20000 * size)))
+            p.drawEllipse(c, r, r)
 
     def draw_shadow(self, p):
         grad = QRadialGradient(QPointF(0, 0), 1.0)
@@ -469,8 +508,12 @@ class GiftWidget(QWidget):
         p.rotate((1.0 - img_p) * -18 + (math.sin(self.t * 1.3) * 2 if img_p >= 1 else 0))
         if self.pixmap is None:
             p.scale(w / 2.1, w / 2.1)
-            p.translate(0, 0.42)
-            self.draw_cake(p)
+            if self.christmas:
+                p.translate(0, 0.95)
+                self.draw_tree(p)
+            else:
+                p.translate(0, 0.42)
+                self.draw_cake(p)
             p.restore()
             return
         frame = QRectF(-w / 2 - pad, -hh / 2 - pad, w + 2 * pad, hh + 2 * pad)
@@ -531,6 +574,75 @@ class GiftWidget(QWidget):
             p.setBrush(QColor("#ff9100"))
             p.drawEllipse(c + QPointF(0, 0.02), 0.025, 0.045 * flicker)
 
+    def draw_branches(self, p, r, z0, z1, baubles):
+        """One cone of the tree with a snowy jagged rim, baubles and fairy lights."""
+        c, tip = iso(0, 0, z0), iso(0, 0, z1)
+        rx, ry = r * COS30 * math.sqrt(2), r * math.sqrt(0.5)
+        # The visible rim ends where the tangents from the tip touch the ellipse
+        lift = math.asin(ry / (z1 - z0))
+
+        def rim(a, k):
+            return QPointF(c.x() + rx * k * math.cos(a), c.y() + ry * k * math.sin(a))
+
+        edge = []
+        for i in range(49):
+            a = -lift + (math.pi + 2 * lift) * i / 48
+            edge.append(rim(a, 1.0 + 0.05 * math.cos(a * 18)))
+        grad = QLinearGradient(c.x() - rx, 0, c.x() + rx, 0)
+        grad.setColorAt(0, TREE_COLOR.lighter(115))
+        grad.setColorAt(1, TREE_COLOR.darker(170))
+        p.setPen(Qt.NoPen)
+        p.setBrush(grad)
+        p.drawPolygon(QPolygonF([tip] + edge))
+        p.setPen(QPen(SNOW_COLOR, 0.055, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPolyline(QPolygonF(edge))
+
+        p.setPen(Qt.NoPen)
+        n = len(baubles)
+        for i, color in enumerate(baubles):
+            # Fairy light on the slope, twinkling out of step with its neighbours
+            q = rim(math.pi * (i + 0.5) / n, 0.72)
+            light = QPointF(q.x(), q.y() - 0.28 * (z1 - z0))
+            glow = 0.5 + 0.5 * math.sin(self.t * 4 + i * 2.1 + z0 * 9)
+            p.setBrush(QColor(255, 225, 120, int(90 * glow)))
+            p.drawEllipse(light, 0.075, 0.075)
+            p.setBrush(QColor(255, 240, 180, int(110 + 145 * glow)))
+            p.drawEllipse(light, 0.028, 0.028)
+            # Bauble hanging from the rim
+            b = rim(math.pi * (i + 0.5) / n, 1.0) + QPointF(0, 0.06)
+            p.setBrush(color.darker(115))
+            p.drawEllipse(b, 0.075, 0.075)
+            p.setBrush(color)
+            p.drawEllipse(b + QPointF(-0.01, -0.01), 0.058, 0.058)
+            p.setBrush(QColor(255, 255, 255, 190))
+            p.drawEllipse(b + QPointF(-0.025, -0.028), 0.018, 0.018)
+
+    def draw_tree(self, p):
+        """Isometric Christmas tree on a patch of snow, standing on the origin."""
+        self.draw_cylinder(p, 0, 0, 0.45, -0.06, 0, SNOW_COLOR.darker(115), SNOW_COLOR)
+        self.draw_cylinder(p, 0, 0, 0.11, 0, 0.7, TRUNK_COLOR, TRUNK_COLOR)
+        colors = self.bauble_colors
+        self.draw_branches(p, 0.7, 0.6, 1.4, colors[0:4])
+        self.draw_branches(p, 0.54, 1.0, 1.7, colors[4:7])
+        self.draw_branches(p, 0.37, 1.4, 2.0, colors[7:9])
+        self.draw_star(p, iso(0, 0, 2.02))
+
+    def draw_star(self, p, c):
+        """Glowing five-pointed star on top of the tree."""
+        radius = 0.42 + 0.04 * math.sin(self.t * 3)
+        glow = QRadialGradient(c, radius)
+        glow.setColorAt(0, QColor(255, 215, 64, 170))
+        glow.setColorAt(1, QColor(255, 215, 64, 0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(glow)
+        p.drawEllipse(c, radius, radius)
+        star = QPolygonF()
+        for i in range(10):
+            r = 0.17 if i % 2 == 0 else 0.075
+            a = math.pi * i / 5
+            star.append(c + QPointF(math.sin(a) * r, -math.cos(a) * r))
+        self.face(p, star, STAR_COLOR)
+
     def draw_rays(self, p, img_p):
         center, w, hh = self.image_geometry(img_p)
         radius = 9.0
@@ -589,7 +701,7 @@ class GiftWidget(QWidget):
             text = "Click me!"
             alpha = 170 + int(85 * math.sin(self.t * 3))
         elif self.t_open > IMAGE_START + IMAGE_DURATION + 1.5:
-            text = "Again? Click!"
+            text = "Merry Christmas!" if self.christmas else "Again? Click!"
             alpha = min(255, int((self.t_open - 3.0) * 300))
         else:
             return

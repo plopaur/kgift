@@ -18,8 +18,10 @@ import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
 import java.io.IOException
+import java.time.LocalDate
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -31,7 +33,8 @@ import kotlin.random.Random
  * Port von kgift.py: eine isometrische Geschenkbox zum Antippen.
  *
  * Antippen öffnet die Box: der Deckel fliegt weg, Konfetti regnet
- * und ein Bild springt heraus (assets/picture.jpg; fehlt es, wird eine Geburtstagstorte gezeichnet).
+ * und ein Bild springt heraus (assets/picture.jpg; fehlt es, wird eine
+ * Geburtstagstorte gezeichnet, in der Weihnachtszeit ein Christbaum).
  */
 
 private val PI_F = PI.toFloat()
@@ -53,6 +56,14 @@ private val CONFETTI_COLORS = intArrayOf(
     Color.parseColor("#ff5252"), Color.parseColor("#ffd740"), Color.parseColor("#69f0ae"),
     Color.parseColor("#40c4ff"), Color.parseColor("#e040fb"), Color.parseColor("#ff9100"),
     Color.parseColor("#ffffff"),
+)
+private val TREE_COLOR = Color.parseColor("#2e9e5b")
+private val TRUNK_COLOR = Color.parseColor("#8d6e63")
+private val SNOW_COLOR = Color.parseColor("#f4f9ff")
+private val STAR_COLOR = Color.parseColor("#ffd740")
+private val CHRISTMAS_COLORS = intArrayOf(
+    Color.parseColor("#ff5252"), Color.parseColor("#ffd740"), Color.parseColor("#40c4ff"),
+    Color.parseColor("#e040fb"), Color.parseColor("#ffffff"),
 )
 
 // Zeitplan der Öffnungsanimation (Sekunden nach dem Antippen)
@@ -108,6 +119,13 @@ private fun randomCakeColors(): IntArray {
     }.toIntArray()
 }
 
+/** Christmas season: all of December up to and including Epiphany (6 January). */
+private fun isChristmas(day: LocalDate) =
+    day.monthValue == 12 || (day.monthValue == 1 && day.dayOfMonth <= 6)
+
+/** One random colour for each of the nine baubles on the tree. */
+private fun randomBaubleColors() = List(9) { CHRISTMAS_COLORS.random() }
+
 /** Umriss eines liegenden Kreises (Mittelpunkt x, y, z) in isometrischer Ansicht. */
 private fun isoEllipse(x: Float, y: Float, r: Float, z: Float): RectF {
     val c = iso(x, y, z)
@@ -160,6 +178,13 @@ class GiftView(context: Context) : View(context) {
     private var trickle = 0f    // Bruchteil noch nicht erzeugter Nachschub-Konfetti
     private val confetti = ArrayList<Confetti>()
     private var cakeColors = randomCakeColors()
+    private val christmas = isChristmas(LocalDate.now())
+    private var baubleColors = randomBaubleColors()
+    // Snowflakes: x, y (fractions of the window), fall speed, size, sway phase
+    private val snow = List(70) {
+        floatArrayOf(Random.uniform(0f, 1f), Random.uniform(0f, 1f), Random.uniform(0.04f, 0.1f),
+            Random.uniform(0.002f, 0.006f), Random.uniform(0f, TAU))
+    }
     private val sparkles = List(9) {
         floatArrayOf(Random.uniform(-1.6f, 1.6f), Random.uniform(-1.4f, 1.4f), Random.uniform(0f, TAU))
     }
@@ -191,6 +216,7 @@ class GiftView(context: Context) : View(context) {
         tOpen = 0f
         burstDone = false
         cakeColors = randomCakeColors()
+        baubleColors = randomBaubleColors()
     }
 
     private fun closeBox() {
@@ -264,6 +290,7 @@ class GiftView(context: Context) : View(context) {
         last = now
 
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), background)
+        if (christmas) drawSnow(canvas)
 
         canvas.save()
         sceneTransform(canvas)
@@ -274,6 +301,16 @@ class GiftView(context: Context) : View(context) {
 
         drawHint(canvas)
         postInvalidateOnAnimation()
+    }
+
+    /** Snow drifting down behind the box, in window coordinates. */
+    private fun drawSnow(canvas: Canvas) {
+        for ((x, y, speed, size, phase) in snow) {
+            val cx = (x + sin(t * 0.8f + phase) * 0.015f) * width
+            val cy = ((y + t * speed) % 1f * 1.04f - 0.02f) * height
+            fill.color = Color.argb((60 + 20000 * size).toInt(), 255, 255, 255)
+            canvas.drawCircle(cx, cy, size * max(width, height), fill)
+        }
     }
 
     private fun drawShadow(canvas: Canvas) {
@@ -481,8 +518,13 @@ class GiftView(context: Context) : View(context) {
         canvas.rotate((1f - imgP) * -18f + if (imgP >= 1f) sin(t * 1.3f) * 2f else 0f)
         if (pixmap == null) {
             canvas.scale(g.w / 2.1f, g.w / 2.1f)
-            canvas.translate(0f, 0.42f)
-            drawCake(canvas)
+            if (christmas) {
+                canvas.translate(0f, 0.95f)
+                drawTree(canvas)
+            } else {
+                canvas.translate(0f, 0.42f)
+                drawCake(canvas)
+            }
             canvas.restore()
             return
         }
@@ -547,6 +589,84 @@ class GiftView(context: Context) : View(context) {
             val cy = c.y + 0.02f
             canvas.drawOval(c.x - 0.025f, cy - 0.045f * flicker, c.x + 0.025f, cy + 0.045f * flicker, fill)
         }
+    }
+
+    /** One cone of the tree with a snowy jagged rim, baubles and fairy lights. */
+    private fun drawBranches(canvas: Canvas, r: Float, z0: Float, z1: Float, baubles: List<Int>) {
+        val c = iso(0f, 0f, z0)
+        val tip = iso(0f, 0f, z1)
+        val rx = r * COS30 * sqrt(2f)
+        val ry = r * sqrt(0.5f)
+        // The visible rim ends where the tangents from the tip touch the ellipse
+        val lift = asin(ry / (z1 - z0))
+
+        fun rim(a: Float, k: Float) = PointF(c.x + rx * k * cos(a), c.y + ry * k * sin(a))
+
+        val edge = Path()
+        val cone = Path()
+        cone.moveTo(tip.x, tip.y)
+        for (i in 0 until 49) {
+            val a = -lift + (PI_F + 2 * lift) * i / 48
+            val q = rim(a, 1f + 0.05f * cos(a * 18))
+            if (i == 0) edge.moveTo(q.x, q.y) else edge.lineTo(q.x, q.y)
+            cone.lineTo(q.x, q.y)
+        }
+        cone.close()
+        gradient.shader = LinearGradient(c.x - rx, 0f, c.x + rx, 0f, lighter(TREE_COLOR, 115),
+            darker(TREE_COLOR, 170), Shader.TileMode.CLAMP)
+        canvas.drawPath(cone, gradient)
+        pen(SNOW_COLOR, 0.055f, round = true)
+        canvas.drawPath(edge, stroke)
+
+        val n = baubles.size
+        baubles.forEachIndexed { i, color ->
+            // Fairy light on the slope, twinkling out of step with its neighbours
+            val q = rim(PI_F * (i + 0.5f) / n, 0.72f)
+            val ly = q.y - 0.28f * (z1 - z0)
+            val glow = 0.5f + 0.5f * sin(t * 4 + i * 2.1f + z0 * 9)
+            fill.color = Color.argb((90 * glow).toInt(), 255, 225, 120)
+            canvas.drawCircle(q.x, ly, 0.075f, fill)
+            fill.color = Color.argb((110 + 145 * glow).toInt(), 255, 240, 180)
+            canvas.drawCircle(q.x, ly, 0.028f, fill)
+            // Bauble hanging from the rim
+            val b = rim(PI_F * (i + 0.5f) / n, 1f)
+            b.offset(0f, 0.06f)
+            fill.color = darker(color, 115)
+            canvas.drawCircle(b.x, b.y, 0.075f, fill)
+            fill.color = color
+            canvas.drawCircle(b.x - 0.01f, b.y - 0.01f, 0.058f, fill)
+            fill.color = Color.argb(190, 255, 255, 255)
+            canvas.drawCircle(b.x - 0.025f, b.y - 0.028f, 0.018f, fill)
+        }
+    }
+
+    /** Isometric Christmas tree on a patch of snow, standing on the origin. */
+    private fun drawTree(canvas: Canvas) {
+        drawCylinder(canvas, 0f, 0f, 0.45f, -0.06f, 0f, darker(SNOW_COLOR, 115), SNOW_COLOR)
+        drawCylinder(canvas, 0f, 0f, 0.11f, 0f, 0.7f, TRUNK_COLOR, TRUNK_COLOR)
+        val colors = baubleColors
+        drawBranches(canvas, 0.7f, 0.6f, 1.4f, colors.subList(0, 4))
+        drawBranches(canvas, 0.54f, 1.0f, 1.7f, colors.subList(4, 7))
+        drawBranches(canvas, 0.37f, 1.4f, 2.0f, colors.subList(7, 9))
+        drawStar(canvas, iso(0f, 0f, 2.02f))
+    }
+
+    /** Glowing five-pointed star on top of the tree. */
+    private fun drawStar(canvas: Canvas, c: PointF) {
+        val radius = 0.42f + 0.04f * sin(t * 3)
+        gradient.shader = RadialGradient(c.x, c.y, radius, Color.argb(170, 255, 215, 64),
+            Color.argb(0, 255, 215, 64), Shader.TileMode.CLAMP)
+        canvas.drawCircle(c.x, c.y, radius, gradient)
+        val star = Path()
+        for (i in 0 until 10) {
+            val r = if (i % 2 == 0) 0.17f else 0.075f
+            val a = PI_F * i / 5
+            val x = c.x + sin(a) * r
+            val y = c.y - cos(a) * r
+            if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
+        }
+        star.close()
+        face(canvas, star, STAR_COLOR)
     }
 
     private fun drawRays(canvas: Canvas, imgP: Float) {
@@ -615,7 +735,7 @@ class GiftView(context: Context) : View(context) {
                 alpha = 170 + (85 * sin(t * 3)).toInt()
             }
             tOpen > IMAGE_START + IMAGE_DURATION + 1.5f -> {
-                text = "Again? Tap!"
+                text = if (christmas) "Merry Christmas!" else "Again? Tap!"
                 alpha = min(255, ((tOpen - 3f) * 300).toInt())
             }
             else -> return
